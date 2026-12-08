@@ -14,6 +14,7 @@ use core::ffi::c_void;
 use cvr_body::policy::{native_owns_turn, route_controller_turn, vehicle_button_policy, VehicleExitHold};
 use cvr_input::dual_wield::DualWieldRapidFire;
 use cvr_input::handedness::{mirrored_buttons, trades_buttons, trades_sticks};
+use cvr_input::named_actions::{KeyState, NamedActions, KEYS};
 use cvr_input::psvr2::SenseSystemButton;
 use cvr_input::scanner::{ScannerRequest, SCANNER_HAND_PHYSICS};
 use cvr_input::secondary::GameplaySecondary;
@@ -248,6 +249,8 @@ extern "C" {
     fn cvr_cpp_send_input(count: u32, inputs: *const c_void, size: i32) -> u32;
     fn cvr_cpp_fbt_note_locomotion_stick(moving: bool);
     fn cvr_xr_cyberfinger_buttons() -> u16;
+    /// cvr-xr input.rs: the named game actions held (bits 0..32) and the keyboard keys (32..64).
+    fn cvr_xr_named_actions() -> u64;
     fn cvr_cpp_vrui_toggle();
 }
 
@@ -262,6 +265,40 @@ fn ld(a: &AtomicU32) -> f32 {
 fn qpc_now() -> (i64, i64) {
     super::env::qpc()
 }
+/// The keyboard keys `press` sent down and `release` sent up (bit i is KEYS[i]), as one SendInput; returns the bits
+/// the OS took, so a refused key is tried again at the next poll.
+fn send_keys(press: u32, release: u32) -> (u32, u32) {
+    const INPUT_KEYBOARD: u32 = 1;
+    const KEYEVENTF_KEYUP: u32 = 0x2;
+    let mut events: [KeyInput; 2 * KEYS.len()] =
+        [KeyInput { ty: INPUT_KEYBOARD, _pad: 0, vk: 0, scan: 0, flags: 0, time: 0, extra: 0, _union_rest: [0; 8] }; 2 * KEYS.len()];
+    let mut bits = [0u32; 2 * KEYS.len()];
+    let mut n = 0;
+    // releases first: a key moved to another is never down twice
+    for (up, mask) in [(true, release), (false, press)] {
+        for (i, key) in KEYS.iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                events[n].vk = key.vk;
+                events[n].scan = key.scan;
+                events[n].flags = if up { KEYEVENTF_KEYUP } else { 0 };
+                bits[n] = 1 << i;
+                n += 1;
+            }
+        }
+    }
+    // SAFETY: n events of the INPUT layout, alive for the call.
+    let sent = unsafe { cvr_cpp_send_input(n as u32, events.as_ptr() as *const c_void, core::mem::size_of::<KeyInput>() as i32) } as usize;
+    let (mut down, mut up) = (0u32, 0u32);
+    for (e, &bit) in events.iter().zip(bits.iter()).take(sent.min(n)) {
+        if e.flags & KEYEVENTF_KEYUP != 0 {
+            up |= bit;
+        } else {
+            down |= bit;
+        }
+    }
+    (down, up)
+}
+
 /// VRIK_ClockMs (the tests' clock when they set one).
 fn tick() -> u64 {
     // SAFETY: a function pointer the tests set, or GetTickCount64.
@@ -508,6 +545,9 @@ struct Merge {
     y_pass: bool,
     y_taps: f32,
     wheel_hold: WheelHold,
+    /// The named game actions' taps and holds, and the keyboard keys sent down (cvr_input::named_actions).
+    named: NamedActions,
+    keys: KeyState,
     psvr2_logged: u16,
     last_reset_count: [u64; 2],
     was_in_scene_or_workspot: bool,
@@ -595,6 +635,18 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
     // a menu, an unfocused session or the hook switched off must still put the car's own values back.
     super::steer_curve::tick(lc.xinput_hook != 0 && super::wheel_grab::cvr_anim_wheel_holds_car());
     let st = &mut *state;
+    // THE KEYBOARD KEYS bound in SteamVR (cvr_input::named_actions::KEYS): down while held, only with the game window
+    // in front (a key never types into another app) and the hook on; ahead of every early return so a key let go is
+    // always released.
+    {
+        let held = (cvr_xr_named_actions() >> 32) as u32;
+        let allowed = lc.xinput_hook != 0 && cvr_cpp_game_window_in_front();
+        let (press, release) = m.keys.step(held, allowed);
+        if press | release != 0 {
+            let (sent_down, sent_up) = send_keys(press, release);
+            m.keys.sent(sent_down, sent_up);
+        }
+    }
     let mut vr = VrController::default();
     if lc.xinput_hook == 0 || !super::xr_calls::controller_state(&mut vr) {
         m.close_trigger_route();
@@ -663,6 +715,21 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
         } else if !settings_down {
             CF_SETTINGS_HELD.store(false, Ordering::Relaxed);
         }
+    }
+    // THE NAMED GAME ACTIONS bound in SteamVR (cvr_input::named_actions): after the mirror like CyberFinger's, so
+    // each means the game action its name says. Pad bits go through the port's rules below as a pressed button would;
+    // the synthesized ones (crouch, dash, sprint) join the stick gestures' further down.
+    let named = m.named.step(cvr_xr_named_actions() as u32, true, tick());
+    vr.buttons |= named.pad;
+    let named_synth = named.synth;
+    if named.vr_menu {
+        cvr_cpp_vrui_toggle();
+    }
+    if named.cyberware {
+        super::cyberware_chord::named_fire();
+    }
+    if named.autodrive {
+        super::cyberware_chord::named_autodrive();
     }
     // the face buttons as the game means them, before a VR capture masks them (the VR menu's own holds read them)
     MENU_FACE_BUTTONS.store(u64::from(GetTickCount()) << 32 | u64::from(vr.buttons), Ordering::Relaxed);
@@ -1573,8 +1640,8 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
         st.pad.thumb_ry = float_to_short(ry);
     }
 
-    // The stick gestures and the scanner's buttons.
-    let mut synth: u16 = 0;
+    // The stick gestures and the scanner's buttons (and the named actions' crouch, dash and sprint).
+    let mut synth: u16 = named_synth;
     if want_sprint {
         synth |= LEFT_THUMB;
     }

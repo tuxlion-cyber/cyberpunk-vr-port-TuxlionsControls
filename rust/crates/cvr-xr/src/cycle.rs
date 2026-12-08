@@ -173,6 +173,8 @@ pub unsafe extern "C" fn cvr_xr_cycle_hands(input: *const CycleHandsIn) {
             steam_frame: a.steam_frame,
             thumbrest_touch: a.thumbrest_touch,
             cyberfinger: a.cyberfinger,
+            named: a.named,
+            keys: a.keys,
         };
         let input_frame = InputFrame {
             time: inp.display_time,

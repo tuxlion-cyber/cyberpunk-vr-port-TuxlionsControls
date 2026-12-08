@@ -51,6 +51,11 @@ pub struct ActionSetup {
     pub thumbrest_touch: u64,
     /// CyberFinger extra boolean actions: cf_inventory, cf_weapon, cf_scanner, cf_heal, cf_settings.
     pub cyberfinger: [u64; 5],
+    /// One action per game action (cvr_input::named_actions::DEFS): no suggested binding, the player binds them in
+    /// SteamVR's panel.
+    pub named: [u64; cvr_input::named_actions::COUNT],
+    /// The keyboard keys (cvr_input::named_actions::KEYS), unbound the same way.
+    pub keys: [u64; cvr_input::named_actions::KEY_COUNT],
 }
 
 impl ActionSetup {
@@ -72,6 +77,8 @@ impl ActionSetup {
         steam_frame: [0; 8],
         thumbrest_touch: 0,
         cyberfinger: [0; 5],
+        named: [0; cvr_input::named_actions::COUNT],
+        keys: [0; cvr_input::named_actions::KEY_COUNT],
     };
 }
 /// The gameplay actions as created, for the frame thread (cleared with the action set at teardown).
@@ -130,17 +137,17 @@ pub unsafe extern "C" fn cvr_xr_create_actions(instance: u64, input_actions: boo
             out.hand_aim_pose = make(xr::ActionType::POSE_INPUT, "hand_aim_pose", "Hand Aim Pose", true);
         }
         if input_actions {
-            out.thumbstick = make(xr::ActionType::VECTOR2F_INPUT, "thumbstick", "Thumbstick", true);
-            out.trigger = make(xr::ActionType::FLOAT_INPUT, "trigger", "Trigger", true);
-            out.grip = make(xr::ActionType::FLOAT_INPUT, "grip", "Grip", true);
+            out.thumbstick = make(xr::ActionType::VECTOR2F_INPUT, "thumbstick", "Stick: Move (left) / Turn, Dash, Crouch (right)", true);
+            out.trigger = make(xr::ActionType::FLOAT_INPUT, "trigger", "Trigger: Fire (right) / Aim, Block (left)", true);
+            out.grip = make(xr::ActionType::FLOAT_INPUT, "grip", "Grip: Grab, Holsters, Magazines, Wheel", true);
             out.grip_force = make(xr::ActionType::FLOAT_INPUT, "grip_force", "Grip Force", true);
-            out.thumbstick_click = make(xr::ActionType::BOOLEAN_INPUT, "thumbstick_click", "Thumbstick Click", true);
-            out.primary_button = make(xr::ActionType::BOOLEAN_INPUT, "primary_button", "Primary Button (A/X)", true);
-            out.secondary_button = make(xr::ActionType::BOOLEAN_INPUT, "secondary_button", "Secondary Button (B/Y)", true);
+            out.thumbstick_click = make(xr::ActionType::BOOLEAN_INPUT, "thumbstick_click", "Stick Click: Sprint, D-pad Modifier, Scanner at Ear (left) / Slide Release (right)", true);
+            out.primary_button = make(xr::ActionType::BOOLEAN_INPUT, "primary_button", "A / X Button: Jump (right A) / Interact, Reload (left X)", true);
+            out.secondary_button = make(xr::ActionType::BOOLEAN_INPUT, "secondary_button", "B / Y Button: Drop Magazine (right B) / Next Weapon, Weapon Wheel (left Y)", true);
             out.menu_button = make(
                 xr::ActionType::BOOLEAN_INPUT,
                 if psvr2 { "systembutton" } else { "menu" },
-                if psvr2 { "SystemButton (Sense Create)" } else { "Menu Button" },
+                if psvr2 { "SystemButton (Sense Create)" } else { "Pause Menu" },
                 false,
             );
             if psvr2 {
@@ -153,24 +160,32 @@ pub unsafe extern "C" fn cvr_xr_create_actions(instance: u64, input_actions: boo
             if steam_frame {
                 let b = xr::ActionType::BOOLEAN_INPUT;
                 out.steam_frame = [
-                    make(b, "frame_x", "Frame X Button", false),
-                    make(b, "frame_y", "Frame Y Button", false),
-                    make(b, "frame_dpad_up", "Frame D-pad Up", false),
-                    make(b, "frame_dpad_down", "Frame D-pad Down", false),
-                    make(b, "frame_dpad_left", "Frame D-pad Left", false),
-                    make(b, "frame_dpad_right", "Frame D-pad Right", false),
-                    make(b, "frame_view", "Frame View Button", false),
-                    make(b, "frame_bumper", "Frame Bumper", true),
+                    make(b, "frame_x", "Frame X: Interact / Reload, hold: Get Out of Car", false),
+                    make(b, "frame_y", "Frame Y: Next Weapon, hold: VR Weapon Wheel", false),
+                    make(b, "frame_dpad_up", "Frame D-pad Up: Use Health Item / Dialogue Up / Zoom In", false),
+                    make(b, "frame_dpad_down", "Frame D-pad Down: Next Objective / Dialogue Down, hold: Phone", false),
+                    make(b, "frame_dpad_left", "Frame D-pad Left: Notifications / Car Radio", false),
+                    make(b, "frame_dpad_right", "Frame D-pad Right: Call Vehicle, hold: Garage", false),
+                    make(b, "frame_view", "Frame View: Game Menu (Map / Inventory / Journal)", false),
+                    make(b, "frame_bumper", "Frame Bumper: Scanner (left LB) / Combat Gadget (right RB)", true),
                 ];
             }
             let b = xr::ActionType::BOOLEAN_INPUT;
             out.cyberfinger = [
-                make(b, "cf_inventory", "CyberFinger Inventory", false),
-                make(b, "cf_weapon", "CyberFinger Weapon Wheel", false),
-                make(b, "cf_scanner", "CyberFinger Scanner", false),
-                make(b, "cf_heal", "CyberFinger Right Black Hold", false),
-                make(b, "cf_settings", "CyberFinger VR Menu", false),
+                make(b, "cf_inventory", "CyberFinger: Game Menu (View)", false),
+                make(b, "cf_weapon", "CyberFinger: Next Weapon / Weapon Wheel (Y)", false),
+                make(b, "cf_scanner", "CyberFinger: Scanner (LB)", false),
+                make(b, "cf_heal", "CyberFinger: Use Health Item (D-pad Up)", false),
+                make(b, "cf_settings", "CyberFinger: VR Menu", false),
             ];
+            // THE NAMED ACTIONS AND THE KEYBOARD: created last so SteamVR lists them after the old ones; suggested
+            // for no profile, so the default layout is exactly the old one.
+            for (slot, def) in out.named.iter_mut().zip(cvr_input::named_actions::DEFS.iter()) {
+                *slot = make(b, def.name, def.localized, false);
+            }
+            for (slot, key) in out.keys.iter_mut().zip(cvr_input::named_actions::KEYS.iter()) {
+                *slot = make(b, key.name, key.localized, false);
+            }
         }
         cvr_cpp_xr_create_tracker_actions(instance.into_raw(), set.into_raw());
         log!(

@@ -125,6 +125,26 @@ Food and drink go into the inventory at the hip, or are eaten / drunk at the mou
 
 Each hand is independent: hold the wheel with one and keep a gun in the other.
 
+### Rebinding in SteamVR
+
+Every game action is also its own entry in SteamVR's controller binding panel (*SteamVR → Settings → Controllers →
+Manage Controller Bindings → Cyberpunk 2077*), so you can put any of them on a button of its own. The default layout
+above is unchanged: these entries start **unbound** and do nothing until you bind them.
+
+| Group | Entries |
+|---|---|
+| D-pad | Use Health Item · Next Objective / Dialogue Down (tap) · Open Phone (hold) · Notifications / Car Radio · Call Vehicle (tap) · Open Garage (hold) |
+| Face buttons | Jump · Interact / Reload · Get Out of Vehicle (hold) · Next Weapon (tap) · VR Weapon Wheel (hold) · Draw / Holster (double tap) · Drop Magazine / Arm Cyberware |
+| Shoulders, menus | Scanner (LB) · Combat Gadget (RB) · Game Menu (View) · Pause Menu (Start) |
+| Movement | Sprint · Crouch / Stand Up · Dodge / Dash |
+| Abilities | **Cyberware Ability** (Sandevistan, Berserk, overclock — the same as the grip + L3 chord) · Autodrive On / Off · Open / Close the VR Menu |
+| Keyboard | A–Z, Left Shift, Left Ctrl, Spacebar, Tab — held while the button is held, only while the game window is in front |
+
+A *tap* entry always sends a short press however long you hold the button; a *hold* entry always sends a long one,
+however short your press — so "Open Phone" and "Next Objective" can sit on two different buttons even though the game
+puts both on D-pad Down. The existing entries (Frame D-pad, A / X, B / Y and so on) now say what they do as well, and
+keep their internal names, so bindings you already saved still load.
+
 ## Features
 
 ### 🖥️ Stereo and rendering

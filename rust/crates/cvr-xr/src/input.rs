@@ -85,6 +85,18 @@ pub struct InputActions {
     pub thumbrest_touch: u64,
     /// CyberFinger extra boolean actions: cf_inventory, cf_weapon, cf_scanner, cf_heal, cf_settings.
     pub cyberfinger: [u64; 5],
+    /// The named game actions and the keyboard keys (cvr_input::named_actions), each 0 when not created.
+    pub named: [u64; cvr_input::named_actions::COUNT],
+    pub keys: [u64; cvr_input::named_actions::KEY_COUNT],
+}
+
+/// The named actions held this frame: bits 0..32 the game actions (DEFS), 32..64 the keyboard keys (KEYS). The XInput
+/// merge times them (cvr_input::named_actions::NamedActions) at the game's poll.
+static NAMED_HELD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+#[no_mangle]
+pub extern "C" fn cvr_xr_named_actions() -> u64 {
+    NAMED_HELD.load(Ordering::Relaxed)
 }
 
 static CYBERFINGER_BUTTONS: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(0);
@@ -174,6 +186,8 @@ static FINGERS: Mutex<[cvr_input::trigger::FingerPull; 2]> = Mutex::new([cvr_inp
 /// The session is not focused any more: the PSVR2 system button and the D-pad shift are released; a stopped or
 /// unfocused session may not publish another frame, so a held pull is released too.
 pub fn focus_lost() {
+    // the keyboard keys and the named actions let go (the merge releases any key it sent)
+    NAMED_HELD.store(0, Ordering::Relaxed);
     let g = INPUT.lock.lock();
     let c = INPUT.controller.get(&g);
     c.psvr2_system_available = false;
@@ -759,8 +773,26 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
             }
             CYBERFINGER_ACTIVE.store(cf_active, Ordering::Relaxed);
             CYBERFINGER_BUTTONS.store(if cvr_vrui_captures_input() { cf_bits & 0x0400 } else { cf_bits }, Ordering::Relaxed);
+            // THE NAMED ACTIONS AND THE KEYBOARD: global, read like the CyberFinger ones; with the VR UI up only the
+            // VR menu's own toggle gets through.
+            let mut held = 0u64;
+            for (k, &action) in a.named.iter().enumerate() {
+                if global(action) {
+                    held |= 1 << k;
+                }
+            }
+            for (k, &action) in a.keys.iter().enumerate() {
+                if global(action) {
+                    held |= 1 << (32 + k);
+                }
+            }
+            if cvr_vrui_captures_input() {
+                held &= 1 << cvr_input::named_actions::VR_MENU;
+            }
+            NAMED_HELD.store(held, Ordering::Relaxed);
         } else {
             CYBERFINGER_BUTTONS.store(0, Ordering::Relaxed);
+            NAMED_HELD.store(0, Ordering::Relaxed);
         }
         {
             let g = INPUT.lock.lock();

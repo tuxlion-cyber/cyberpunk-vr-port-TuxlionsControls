@@ -371,6 +371,7 @@ bool cvr_cpp_vrui_visible() { return false; }
 void cvr_cpp_vrui_toggle() {}
 void cvr_cpp_fbt_note_locomotion_stick(bool) {}
 uint16_t cvr_xr_cyberfinger_buttons() { return 0; }
+uint64_t cvr_xr_named_actions() { return 0; }
 bool cvr_cpp_face_preserve_mirror_bone(uint32_t) { return false; }
 void cvr_cpp_face_bind_mirror(void*) {}
 void cvr_cpp_face_clear_mirror() {}

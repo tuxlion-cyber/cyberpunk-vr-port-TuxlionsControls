@@ -1333,5 +1333,349 @@ pub mod cyberware_hold {
         }
     }
 }
+pub mod named_actions {
+    //! THE NAMED ACTIONS (2026-12-08): one OpenXR action per game action, so SteamVR's own binding panel lists
+    //! "Use Health Item", "Open Phone", "Cyberware Ability" ... instead of "Frame D-pad Up", and every one of them can
+    //! go on a button of its own. None has a suggested binding: the default layout is the old one, unchanged, and a
+    //! named action only does something once the player puts it on a button in SteamVR's panel.
+    //!
+    //! cvr-xr creates the actions from `DEFS` / `KEYS` and publishes which are held; the XInput merge (cvr-rig) runs
+    //! `NamedActions::step` at the game's poll and ORs the result in after the left-handed mirror, so a named action
+    //! always means the game action its name says. `Pad` bits go where a pressed face button would (the port's own
+    //! rules for B, X, Y, LB still apply to them, which is what makes "Drop Magazine" or "Weapon Wheel" work);
+    //! `Synth` bits go where the port's stick gestures put theirs (R3 crouch, B dash, L3 sprint), past the port's
+    //! claim on R3 and B.
+
+    /// How a held binding becomes the pad's button.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Kind {
+        /// Down while the binding is down: the pad button itself.
+        Level,
+        /// A short tap on the press, however long the binding is held (the game's tap meaning, never its hold).
+        Tap,
+        /// Down while held and at least this many ms from the press (the game's hold meaning from any short press).
+        Hold(u64),
+        /// Two short taps (the game's double tap).
+        DoubleTap,
+        /// Once per press: a port command, not a pad button.
+        Command,
+    }
+    /// Where the output goes in the merge.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Stage {
+        Pad,
+        Synth,
+        Command,
+    }
+    #[derive(Clone, Copy, Debug)]
+    pub struct Def {
+        /// The OpenXR action name: lowercase, at most 63 bytes. SteamVR keys the player's bindings by it: never rename.
+        pub name: &'static str,
+        /// What SteamVR's binding panel shows (at most 127 bytes).
+        pub localized: &'static str,
+        pub kind: Kind,
+        pub stage: Stage,
+        pub bits: u16,
+    }
+
+    const UP: u16 = 0x0001;
+    const DOWN: u16 = 0x0002;
+    const LEFT: u16 = 0x0004;
+    const RIGHT: u16 = 0x0008;
+    const START: u16 = 0x0010;
+    const BACK: u16 = 0x0020;
+    const LS: u16 = 0x0040;
+    const RS: u16 = 0x0080;
+    const LB: u16 = 0x0100;
+    const RB: u16 = 0x0200;
+    const A: u16 = 0x1000;
+    const B: u16 = 0x2000;
+    const X: u16 = 0x4000;
+    const Y: u16 = 0x8000;
+
+    pub const TAP_MS: u64 = 80;
+    /// The game's hold actions (phone, garage) take about half a second; a short press is held this long.
+    pub const HOLD_MS: u64 = 800;
+    /// Past the port's vehicle exit hold (400 ms).
+    pub const EXIT_HOLD_MS: u64 = 700;
+    /// Past the port's weapon-wheel hold (WheelHold::HOLD_MS, 300 ms): a short press still opens the wheel.
+    pub const WHEEL_HOLD_MS: u64 = 450;
+    /// The double tap: down [0, 50), up, down [250, 300). Wider than WheelHold::TAP_MS so the two game taps the
+    /// wheel's hold turns them into stay apart.
+    pub const DOUBLE_TAP: [(u64, u64); 2] = [(0, 50), (250, 300)];
+
+    const fn d(name: &'static str, localized: &'static str, kind: Kind, stage: Stage, bits: u16) -> Def {
+        Def { name, localized, kind, stage, bits }
+    }
+    use Kind::*;
+    use Stage::{Command as Cmd, Pad, Synth};
+
+    pub const COUNT: usize = 23;
+    pub const CYBERWARE: usize = 20;
+    pub const AUTODRIVE: usize = 21;
+    pub const VR_MENU: usize = 22;
+    /// The game actions, in the order SteamVR lists them. Append only: the index is the published bit.
+    pub const DEFS: [Def; COUNT] = [
+        d("act_use_item", "Use Health Item / Dialogue Up / Zoom In (D-pad Up)", Level, Pad, UP),
+        d("act_dialogue_down", "Next Objective / Dialogue Down / Zoom Out (D-pad Down, tap)", Tap, Pad, DOWN),
+        d("act_phone", "Open Phone (D-pad Down, hold)", Hold(HOLD_MS), Pad, DOWN),
+        d("act_notifications", "Open Notifications / Car Radio (D-pad Left)", Level, Pad, LEFT),
+        d("act_call_vehicle", "Call Vehicle (D-pad Right, tap)", Tap, Pad, RIGHT),
+        d("act_garage", "Open Garage / Pick Vehicle (D-pad Right, hold)", Hold(HOLD_MS), Pad, RIGHT),
+        d("act_jump", "Jump / Handbrake / Pick Dialogue in Car (A)", Level, Pad, A),
+        d("act_interact", "Interact / Reload / Pick Dialogue (X)", Level, Pad, X),
+        d("act_exit_vehicle", "Get Out of Vehicle (X, hold)", Hold(EXIT_HOLD_MS), Pad, X),
+        d("act_next_weapon", "Next Weapon (Y, tap)", Tap, Pad, Y),
+        d("act_weapon_wheel", "VR Weapon Wheel (Y, hold - point and let go)", Hold(WHEEL_HOLD_MS), Pad, Y),
+        d("act_holster", "Draw / Holster Weapon (Y, double tap)", DoubleTap, Pad, Y),
+        d("act_magazine", "Drop Magazine / Arm Cyberware with Empty Hands (B)", Level, Pad, B),
+        d("act_scanner", "Scanner / Quickhacks (LB)", Level, Pad, LB),
+        d("act_combat_gadget", "Combat Gadget: Grenade / Launcher - hold to aim, let go to use (RB)", Level, Pad, RB),
+        d("act_game_menu", "Game Menu: Map / Inventory / Journal (View)", Level, Pad, BACK),
+        d("act_pause", "Pause Menu (Start)", Level, Pad, START),
+        d("act_sprint", "Sprint (L3)", Level, Synth, LS),
+        d("act_crouch", "Crouch / Stand Up (R3, tap)", Tap, Synth, RS),
+        d("act_dodge", "Dodge / Dash toward the Left Stick (B, tap)", Tap, Synth, B),
+        d("act_cyberware", "Cyberware Ability: Sandevistan / Berserk / Overclock", Command, Cmd, 0),
+        d("act_autodrive", "Autodrive On / Off (in your own car)", Command, Cmd, 0),
+        d("act_vr_menu", "Open / Close the VR Menu", Command, Cmd, 0),
+    ];
+
+    /// One keyboard key: its OpenXR action, its virtual key and its set-1 scan code (raw input reads the scan code).
+    #[derive(Clone, Copy, Debug)]
+    pub struct Key {
+        pub name: &'static str,
+        pub localized: &'static str,
+        pub vk: u16,
+        pub scan: u16,
+    }
+    const fn k(name: &'static str, localized: &'static str, vk: u16, scan: u16) -> Key {
+        Key { name, localized, vk, scan }
+    }
+    pub const KEY_COUNT: usize = 30;
+    /// THE KEYBOARD: held while the binding is held, sent only while the game window is in front. Append only.
+    pub const KEYS: [Key; KEY_COUNT] = [
+        k("key_a", "Keyboard A", 0x41, 0x1E),
+        k("key_b", "Keyboard B", 0x42, 0x30),
+        k("key_c", "Keyboard C", 0x43, 0x2E),
+        k("key_d", "Keyboard D", 0x44, 0x20),
+        k("key_e", "Keyboard E", 0x45, 0x12),
+        k("key_f", "Keyboard F", 0x46, 0x21),
+        k("key_g", "Keyboard G", 0x47, 0x22),
+        k("key_h", "Keyboard H", 0x48, 0x23),
+        k("key_i", "Keyboard I", 0x49, 0x17),
+        k("key_j", "Keyboard J", 0x4A, 0x24),
+        k("key_k", "Keyboard K", 0x4B, 0x25),
+        k("key_l", "Keyboard L", 0x4C, 0x26),
+        k("key_m", "Keyboard M", 0x4D, 0x32),
+        k("key_n", "Keyboard N", 0x4E, 0x31),
+        k("key_o", "Keyboard O", 0x4F, 0x18),
+        k("key_p", "Keyboard P", 0x50, 0x19),
+        k("key_q", "Keyboard Q", 0x51, 0x10),
+        k("key_r", "Keyboard R", 0x52, 0x13),
+        k("key_s", "Keyboard S", 0x53, 0x1F),
+        k("key_t", "Keyboard T", 0x54, 0x14),
+        k("key_u", "Keyboard U", 0x55, 0x16),
+        k("key_v", "Keyboard V", 0x56, 0x2F),
+        k("key_w", "Keyboard W", 0x57, 0x11),
+        k("key_x", "Keyboard X", 0x58, 0x2D),
+        k("key_y", "Keyboard Y", 0x59, 0x15),
+        k("key_z", "Keyboard Z", 0x5A, 0x2C),
+        k("key_shift", "Keyboard Shift (Left)", 0xA0, 0x2A),
+        k("key_ctrl", "Keyboard Ctrl (Left)", 0xA2, 0x1D),
+        k("key_space", "Keyboard Spacebar", 0x20, 0x39),
+        k("key_tab", "Keyboard Tab", 0x09, 0x0F),
+    ];
+
+    /// What one poll asks of the merge.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Output {
+        /// ORed into the controller's buttons after the left-handed mirror.
+        pub pad: u16,
+        /// ORed into the merge's synthesized buttons.
+        pub synth: u16,
+        pub cyberware: bool,
+        pub autodrive: bool,
+        pub vr_menu: bool,
+    }
+
+    /// The named actions' timing, stepped at every XInput poll with the held bits cvr-xr published.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct NamedActions {
+        prev: u32,
+        /// Per action: the press time of a pulse still running (Tap, Hold, DoubleTap).
+        since: [Option<u64>; COUNT],
+    }
+    impl NamedActions {
+        pub const fn new() -> NamedActions {
+            NamedActions { prev: 0, since: [None; COUNT] }
+        }
+        /// `held`: bit i is DEFS[i]'s binding down. `allowed` false (the hook off, a VR capture) drops every pulse.
+        pub fn step(&mut self, held: u32, allowed: bool, now: u64) -> Output {
+            let mut out = Output::default();
+            if !allowed {
+                *self = NamedActions { prev: held, since: [None; COUNT] };
+                return out;
+            }
+            for (i, def) in DEFS.iter().enumerate() {
+                let down = held & (1 << i) != 0;
+                let edge = down && self.prev & (1 << i) == 0;
+                if edge {
+                    self.since[i] = Some(now);
+                }
+                let age = self.since[i].map(|t| now.wrapping_sub(t));
+                let on = match def.kind {
+                    Level => down,
+                    Tap => age.is_some_and(|a| a < TAP_MS),
+                    Hold(min) => down || age.is_some_and(|a| a < min),
+                    DoubleTap => age.is_some_and(|a| DOUBLE_TAP.iter().any(|&(s, e)| a >= s && a < e)),
+                    Command => edge,
+                };
+                // a pulse that is over forgets its start (a clock that went back too)
+                let end = match def.kind {
+                    Tap => TAP_MS,
+                    Hold(min) => min,
+                    DoubleTap => DOUBLE_TAP[1].1,
+                    _ => 0,
+                };
+                if age.is_some_and(|a| a >= end || a > 60_000) && !(matches!(def.kind, Hold(_)) && down) {
+                    self.since[i] = None;
+                }
+                if !on {
+                    continue;
+                }
+                match def.stage {
+                    Pad => out.pad |= def.bits,
+                    Synth => out.synth |= def.bits,
+                    Cmd => match i {
+                        CYBERWARE => out.cyberware = true,
+                        AUTODRIVE => out.autodrive = true,
+                        VR_MENU => out.vr_menu = true,
+                        _ => {}
+                    },
+                }
+            }
+            self.prev = held;
+            out
+        }
+    }
+
+    /// The keyboard keys: which to press and which to release this poll, so a key is never left down.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KeyState {
+        down: u32,
+    }
+    impl KeyState {
+        pub const fn new() -> KeyState {
+            KeyState { down: 0 }
+        }
+        /// The keys sent down now. `allowed` false (the game not in front, the hook off) releases them all.
+        pub fn down(&self) -> u32 {
+            self.down
+        }
+        /// (press, release): the keys to send down and up this poll; the caller reports what it really sent with
+        /// `sent`, so a refused SendInput is tried again on the next poll.
+        pub fn step(&self, held: u32, allowed: bool) -> (u32, u32) {
+            let want = if allowed { held & ((1u32 << KEY_COUNT) - 1) } else { 0 };
+            (want & !self.down, self.down & !want)
+        }
+        pub fn sent(&mut self, pressed: u32, released: u32) {
+            self.down = (self.down | pressed) & !released;
+        }
+    }
+
+    #[cfg(test)]
+    mod t {
+        use super::*;
+        fn bit(i: usize) -> u32 {
+            1 << i
+        }
+        #[test]
+        fn names_fit_openxr() {
+            for n in DEFS.iter().map(|d| (d.name, d.localized)).chain(KEYS.iter().map(|k| (k.name, k.localized))) {
+                assert!(n.0.len() < 64 && n.1.len() < 128, "{}", n.0);
+                assert!(n.0.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'), "{}", n.0);
+            }
+            assert_eq!(DEFS[CYBERWARE].name, "act_cyberware");
+            assert_eq!(DEFS[AUTODRIVE].name, "act_autodrive");
+            assert_eq!(DEFS[VR_MENU].name, "act_vr_menu");
+        }
+        #[test]
+        fn level_follows_the_binding() {
+            let mut n = NamedActions::new();
+            assert_eq!(n.step(bit(0), true, 100).pad, UP);
+            assert_eq!(n.step(bit(0), true, 5000).pad, UP);
+            assert_eq!(n.step(0, true, 5010).pad, 0);
+        }
+        #[test]
+        fn tap_is_short_however_long_the_hold() {
+            let mut n = NamedActions::new();
+            assert_eq!(n.step(bit(4), true, 1000).pad, RIGHT);
+            assert_eq!(n.step(bit(4), true, 1079).pad, RIGHT);
+            assert_eq!(n.step(bit(4), true, 1080).pad, 0);
+            assert_eq!(n.step(bit(4), true, 3000).pad, 0);
+            assert_eq!(n.step(0, true, 3010).pad, 0);
+            assert_eq!(n.step(bit(4), true, 3020).pad, RIGHT);
+        }
+        #[test]
+        fn hold_lasts_from_a_short_press_and_past_it_while_held() {
+            let mut n = NamedActions::new();
+            assert_eq!(n.step(bit(2), true, 1000).pad, DOWN);
+            assert_eq!(n.step(0, true, 1050).pad, DOWN);
+            assert_eq!(n.step(0, true, 1799).pad, DOWN);
+            assert_eq!(n.step(0, true, 1800).pad, 0);
+            n.step(bit(2), true, 2000);
+            assert_eq!(n.step(bit(2), true, 4000).pad, DOWN);
+            assert_eq!(n.step(0, true, 4001).pad, 0);
+        }
+        #[test]
+        fn double_tap_has_two_presses() {
+            let mut n = NamedActions::new();
+            let mut seen = [false; 400];
+            n.step(bit(11), true, 1000);
+            for (t, s) in seen.iter_mut().enumerate() {
+                *s = n.step(bit(11), true, 1000 + t as u64).pad == Y;
+            }
+            assert!(seen[0] && seen[49] && !seen[50] && !seen[249] && seen[250] && seen[299] && !seen[300] && !seen[399]);
+        }
+        #[test]
+        fn commands_fire_once_per_press() {
+            let mut n = NamedActions::new();
+            assert!(n.step(bit(CYBERWARE), true, 10).cyberware);
+            assert!(!n.step(bit(CYBERWARE), true, 20).cyberware);
+            assert!(!n.step(0, true, 30).cyberware);
+            assert!(n.step(bit(VR_MENU) | bit(CYBERWARE), true, 40).vr_menu);
+        }
+        #[test]
+        fn synth_and_pad_stay_apart() {
+            let mut n = NamedActions::new();
+            let o = n.step(bit(18) | bit(12), true, 10);
+            assert_eq!((o.pad, o.synth), (B, RS));
+        }
+        #[test]
+        fn not_allowed_drops_pulses_and_needs_a_new_press() {
+            let mut n = NamedActions::new();
+            n.step(bit(2), true, 0);
+            assert_eq!(n.step(bit(2), false, 10), Output::default());
+            assert_eq!(n.step(bit(2), true, 20).pad, DOWN); // held: still down as a hold
+            let mut n = NamedActions::new();
+            assert_eq!(n.step(bit(CYBERWARE), false, 0), Output::default());
+            assert!(!n.step(bit(CYBERWARE), true, 10).cyberware);
+        }
+        #[test]
+        fn keys_press_and_release_once() {
+            let mut k = KeyState::new();
+            let (p, r) = k.step(0b101, true);
+            assert_eq!((p, r), (0b101, 0));
+            k.sent(p, r);
+            assert_eq!(k.step(0b101, true), (0, 0));
+            let (p, r) = k.step(0b100, true);
+            assert_eq!((p, r), (0, 0b001));
+            k.sent(p, r);
+            assert_eq!(k.step(0b100, false), (0, 0b100));
+            assert_eq!(k.step(1 << 31, true), (0, 0b100));
+        }
+    }
+}
 #[cfg(test)]
 mod tests;

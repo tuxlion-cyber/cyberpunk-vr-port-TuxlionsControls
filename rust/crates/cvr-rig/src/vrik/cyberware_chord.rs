@@ -34,6 +34,24 @@ static PENDING_UNTIL: AtomicU64 = AtomicU64::new(0);
 static SCRIPT_UNTIL: AtomicU64 = AtomicU64::new(0);
 /// A chord that fired in the driver seat: until when the driving mechanic may still take it (the autopilot).
 static AUTOPILOT_UNTIL: AtomicU64 = AtomicU64::new(0);
+/// The named "Cyberware Ability" action (cvr_input::named_actions): until when it may still be dispatched. Kept apart
+/// from the chord's PENDING_UNTIL, which the frame thread clears whenever the chord is not allowed.
+static NAMED_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+/// The named "Cyberware Ability" action was pressed (the XInput merge, once per press): the chord's own delivery,
+/// without the chord. Never the autopilot: that has its own named action.
+pub fn named_fire() {
+    if allowed() {
+        NAMED_UNTIL.store(now_ms() + 200, Ordering::Release);
+    }
+}
+/// The named "Autodrive" action was pressed: what the chord does in the driver seat, and nothing anywhere else.
+pub fn named_autodrive() {
+    // SAFETY: the player state's flag.
+    if allowed() && unsafe { cvr_cpp_is_driving() } {
+        AUTOPILOT_UNTIL.store(now_ms() + 500, Ordering::Release);
+    }
+}
 
 fn now_ms() -> u64 {
     // SAFETY: a function pointer the tests set, or GetTickCount64.
@@ -73,8 +91,12 @@ pub extern "C" fn cvr_cyberware_chord_update(l3: bool, grip: f32, r3: bool, inpu
 /// foreground; never types into another app.
 #[no_mangle]
 pub extern "C" fn cvr_cyberware_chord_dispatch() {
-    let until = PENDING_UNTIL.swap(0, Ordering::AcqRel);
-    if until == 0 || now_ms() >= until || !allowed() {
+    let now = now_ms();
+    let chord = PENDING_UNTIL.swap(0, Ordering::AcqRel);
+    let named = NAMED_UNTIL.swap(0, Ordering::AcqRel);
+    let chord = chord != 0 && now < chord;
+    let named = named != 0 && now < named;
+    if !(chord || named) || !allowed() {
         return;
     }
     // SAFETY: C++ services; the inputs outlive the call.
@@ -83,7 +105,9 @@ pub extern "C" fn cvr_cyberware_chord_dispatch() {
         // port never produces (its L3 is a one-frame press on release); the driving mechanic queues the autopilot
         // request instead, so the game's availability checks (own car, a lane, no race) still decide.
         if cvr_cpp_is_driving() {
-            AUTOPILOT_UNTIL.store(now_ms() + 500, Ordering::Release);
+            if chord {
+                AUTOPILOT_UNTIL.store(now_ms() + 500, Ordering::Release);
+            }
             return;
         }
         if !cvr_cpp_foreground_in_process() {

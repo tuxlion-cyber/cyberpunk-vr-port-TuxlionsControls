@@ -1,0 +1,63 @@
+name: Build plugin
+
+# Builds cyberpunkvrport.dll on GitHub's Windows machines and uploads it as a Vortex-ready zip.
+# Runs on every push, and by hand from the Actions tab ("Run workflow").
+#
+# Only the plugin DLL is packaged: the full release also needs the packed game archive
+# (mods/archive/cyberpunkvrport.archive), which is not in the repository. Install the matching
+# release of the VR port first, then drop this zip on top of it.
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 120
+    steps:
+      - name: Check out (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install the pinned Rust toolchain
+        working-directory: rust
+        shell: pwsh
+        run: |
+          rustup show active-toolchain
+          rustc --version
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          cache-directories: build/patchday/sdk25-build/cargo
+
+      - name: Build the plugin
+        working-directory: rust
+        shell: pwsh
+        run: cargo xtask build --config Release
+
+      - name: Package for Vortex
+        shell: pwsh
+        run: |
+          $out = "build/patchday/sdk25-build/bin/red4ext/plugins/cyberpunkvrport/Release"
+          $pkg = "package"
+          New-Item -ItemType Directory -Force "$pkg/cyberpunkvrport" | Out-Null
+          Copy-Item "$out/cyberpunkvrport.dll" "$pkg/cyberpunkvrport/cyberpunkvrport.dll"
+          $sha = (git rev-parse --short HEAD)
+          @"
+          Cyberpunk VR Port - SteamVR named actions build ($sha)
+
+          This replaces cyberpunkvrport\cyberpunkvrport.dll in the game folder.
+          Install the VR port 0.2.8.5 first, then install this on top of it
+          (in Vortex: let this mod win the file conflict / load after the VR port).
+          "@ | Set-Content "$pkg/README-TuxlionsControls.txt"
+          Get-ChildItem -Recurse $pkg
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: CyberpunkVRPort-TuxlionsControls
+          path: package/

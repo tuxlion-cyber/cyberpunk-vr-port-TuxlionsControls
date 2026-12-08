@@ -1371,6 +1371,9 @@ pub mod named_actions {
         /// A reload for one hand (0 left, 1 right): its bits are the game's reload when one gun is out; with two, the
         /// merge drops them and the dual-wield reload takes the press (RELOAD_PRESSES).
         Reload(usize),
+        /// A magazine release for one hand: its bits are the port's own drop (B) with one gun; with two, that gun's
+        /// magazine drops (MAG_RELEASE_PRESSES) and the player reloads by hand.
+        MagRelease(usize),
     }
     #[derive(Clone, Copy, Debug)]
     pub struct Def {
@@ -1413,9 +1416,9 @@ pub mod named_actions {
         Def { name, localized, kind, stage, bits }
     }
     use Kind::*;
-    use Stage::{Command as Cmd, Pad, Reload, Synth};
+    use Stage::{Command as Cmd, MagRelease, Pad, Reload, Synth};
 
-    pub const COUNT: usize = 26;
+    pub const COUNT: usize = 28;
     pub const WEAPON_WHEEL: usize = 10;
     pub const CYBERWARE: usize = 20;
     pub const AUTODRIVE: usize = 21;
@@ -1425,6 +1428,9 @@ pub mod named_actions {
     /// The named reloads' presses per hand (0 left, 1 right), counted by the merge and read by the dual-wield reload
     /// (cvr-ffi reload_dual.rs) as a change of the count.
     pub static RELOAD_PRESSES: [core::sync::atomic::AtomicU32; 2] =
+        [core::sync::atomic::AtomicU32::new(0), core::sync::atomic::AtomicU32::new(0)];
+    /// The named magazine releases' presses per hand, read the same way.
+    pub static MAG_RELEASE_PRESSES: [core::sync::atomic::AtomicU32; 2] =
         [core::sync::atomic::AtomicU32::new(0), core::sync::atomic::AtomicU32::new(0)];
     /// The game actions, in the order SteamVR lists them. Append only: the index is the published bit.
     pub const DEFS: [Def; COUNT] = [
@@ -1453,8 +1459,10 @@ pub mod named_actions {
         d("act_autodrive", "Autodrive On / Off (in your own car)", Command, Cmd, 0),
         d("act_vr_menu", "Open / Close the VR Menu (as holding both sticks)", Command, Cmd, 0),
         d("act_vr_settings", "Open / Close the VR Settings Overlay", Command, Cmd, 0),
-        d("act_reload_left", "Reload Left Gun (dual wield) / Reload", Tap, Reload(0), X),
-        d("act_reload_right", "Reload Right Gun (dual wield) / Reload", Tap, Reload(1), X),
+        d("act_reload_left", "Full Reload - Left Gun (dual wield) / Reload", Tap, Reload(0), X),
+        d("act_reload_right", "Full Reload - Right Gun (dual wield) / Reload", Tap, Reload(1), X),
+        d("act_mag_release_left", "Mag Release Reload - Left Gun (drop the magazine, reload by hand)", Tap, MagRelease(0), B),
+        d("act_mag_release_right", "Mag Release Reload - Right Gun (drop the magazine, reload by hand)", Tap, MagRelease(1), B),
     ];
 
     /// One keyboard key: its OpenXR action, its virtual key and its set-1 scan code (raw input reads the scan code).
@@ -1521,6 +1529,10 @@ pub mod named_actions {
         pub reload_pad: u16,
         /// A reload pressed this poll, per hand.
         pub reload: [bool; 2],
+        /// The magazine releases' button with one gun (B taps): dropped while two guns are out.
+        pub mag_release_pad: u16,
+        /// A magazine release pressed this poll, per hand.
+        pub mag_release: [bool; 2],
     }
 
     /// The named actions' timing, stepped at every XInput poll with the held bits cvr-xr published.
@@ -1576,6 +1588,12 @@ pub mod named_actions {
                         out.reload_pad |= def.bits;
                         if edge {
                             out.reload[side] = true;
+                        }
+                    }
+                    MagRelease(side) => {
+                        out.mag_release_pad |= def.bits;
+                        if edge {
+                            out.mag_release[side] = true;
                         }
                     }
                     Cmd => match i {
@@ -1709,6 +1727,9 @@ pub mod named_actions {
             let o = n.step(bit(24) | bit(25), true, 4010);
             assert_eq!((o.reload, o.reload_pad), ([false, true], X));
             assert_eq!(n.step(bit(24) | bit(25), true, 4200).reload_pad, 0);
+            let o = n.step(bit(27), true, 5000);
+            assert_eq!((o.mag_release, o.mag_release_pad, o.reload_pad, o.pad), ([false, true], B, 0, 0));
+            assert_eq!(DEFS[26].name, "act_mag_release_left");
         }
         #[test]
         fn keys_press_and_release_once() {

@@ -734,13 +734,17 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
     // THE RELOADS PER HAND: with two guns out each press goes to that gun's reload (cvr-ffi reload_dual.rs) and the
     // game's X is left out (it would reload both); with one gun, X is the game's reload.
     let two_guns = CyberpunkVR_DualWieldInput != 0 && tick() < CyberpunkVR_DualWieldUntil;
-    for (side, pressed) in named.reload.iter().enumerate() {
-        if *pressed {
+    for side in 0..2 {
+        if named.reload[side] {
             cvr_input::named_actions::RELOAD_PRESSES[side].fetch_add(1, Ordering::Relaxed);
         }
+        if named.mag_release[side] {
+            cvr_input::named_actions::MAG_RELEASE_PRESSES[side].fetch_add(1, Ordering::Relaxed);
+        }
     }
+    // the magazine releases: with one gun the port's own drop (B with a weapon in hand), the gun then reloaded by hand
     if !two_guns {
-        vr.buttons |= named.reload_pad;
+        vr.buttons |= named.reload_pad | named.mag_release_pad;
     }
     if named.cyberware {
         super::cyberware_chord::named_fire();

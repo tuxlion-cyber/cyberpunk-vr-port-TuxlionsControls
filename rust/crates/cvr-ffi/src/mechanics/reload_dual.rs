@@ -31,6 +31,8 @@ struct DHand {
     vz: f64,
     /// The named "Reload Left / Right Gun" presses last seen (cvr_input::named_actions::RELOAD_PRESSES).
     named_seen: Option<u32>,
+    /// The named "Mag Release Reload" presses last seen (MAG_RELEASE_PRESSES).
+    release_seen: Option<u32>,
     /// The magazine was dropped by a named reload: it goes back by itself after AUTO_BACK_S, no swing needed.
     auto_back: bool,
 }
@@ -447,6 +449,10 @@ fn hand_frame(s: &mut State, d: &mut Dual, side: usize, pl: &Handle, dual: bool,
     let presses = cvr_input::named_actions::RELOAD_PRESSES[side].load(std::sync::atomic::Ordering::Relaxed);
     let named = h.named_seen.is_some_and(|n| n != presses);
     h.named_seen = Some(presses);
+    // a named magazine release: the magazine out, the reload then by hand (the swing), as this hand's own button does
+    let releases = cvr_input::named_actions::MAG_RELEASE_PRESSES[side].load(std::sync::atomic::Ordering::Relaxed);
+    let release = h.release_seen.is_some_and(|n| n != releases);
+    h.release_seen = Some(releases);
     let vz = hand_vz(h, side, dt);
     if gun.is_null() {
         d.hands[side].auto_back = false;
@@ -467,7 +473,7 @@ fn hand_frame(s: &mut State, d: &mut Dual, side: usize, pl: &Handle, dual: bool,
             return_mag(s, d, side, &gun);
             d.hands[side].auto_back = false;
         }
-    } else if (edge || named) && !reloading {
+    } else if (edge || named || release) && !reloading {
         drop_mag(s, d, side, &gun);
         d.hands[side].auto_back = named;
     }

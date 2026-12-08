@@ -134,7 +134,7 @@ above is unchanged: these entries start **unbound** and do nothing until you bin
 | Group | Entries |
 |---|---|
 | D-pad | Use Health Item · Next Objective / Dialogue Down (tap) · Open Phone (hold) · Notifications / Car Radio · Call Vehicle (tap) · Open Garage (hold) |
-| Face buttons | Jump · Interact / Reload · Get Out of Vehicle (hold) · Next Weapon (tap) · Draw / Holster (double tap) · Drop Magazine / Arm Cyberware · **Reload Left Gun** / **Reload Right Gun** (dual wield: the whole reload of that gun from one press; one gun: the game's reload) |
+| Face buttons | Jump · Interact / Reload · Get Out of Vehicle (hold) · Next Weapon (tap) · Draw / Holster (double tap) · Drop Magazine / Arm Cyberware · **Full Reload** left / right gun (dual wield: the whole reload of that gun from one press; one gun: the game's reload) · **Mag Release Reload** left / right gun (drops that gun's magazine, then you reload by hand) |
 | Shoulders, menus | Scanner (LB) · Combat Gadget (RB) · Game Menu (View) · Pause Menu (Start) |
 | Movement | Sprint · Crouch / Stand Up · Dodge / Dash |
 | Abilities, menus | **Cyberware Ability** (Sandevistan, Berserk, overclock — the same as the grip + L3 chord) · Autodrive On / Off · **VR Weapon Wheel** (hold, point, let go — opens with a weapon out too) · Open / Close the VR Menu (the one holding both sticks opens) · Open / Close the VR Settings Overlay |

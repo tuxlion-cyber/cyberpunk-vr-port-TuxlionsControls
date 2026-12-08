@@ -425,6 +425,11 @@ pub unsafe extern "C" fn VRInterfaceEnabled(_this: *mut c_void, frame: *mut Stac
     finish(frame);
     put(out, interface_on());
 }
+/// The named "VR Weapon Wheel" action held (the XInput merge): the wheel opens from it whatever Y means right now.
+static WHEEL_FORCED: AtomicBool = AtomicBool::new(false);
+pub(super) fn force_wheel(held: bool) {
+    WHEEL_FORCED.store(held, Relaxed);
+}
 /// The weapon wheel's script asked for the hold of Y within the last half second.
 #[no_mangle]
 pub extern "C" fn cvr_vrmenu_wheel_armed(now: u64) -> bool {
@@ -790,7 +795,13 @@ pub unsafe extern "C" fn VRWeaponWheel(
 ) {
     let mut armed = false;
     params!(frame, armed);
-    let on = armed && controls().1 != 0;
+    let enabled = controls().1 != 0;
+    // 3: the named binding holds the wheel, armed or not (menu_wheel.rs opens it past the Y rules)
+    if enabled && WHEEL_FORCED.load(Relaxed) {
+        put(out, 3);
+        return;
+    }
+    let on = armed && enabled;
     WHEEL_BEAT.store(if on { GetTickCount64() } else { 0 }, Relaxed);
     put(out, if on { WHEEL_HOLD.load(Relaxed) } else { 0 });
 }

@@ -1359,6 +1359,8 @@ pub mod named_actions {
         DoubleTap,
         /// Once per press: a port command, not a pad button.
         Command,
+        /// Held while the binding is held: a port command that lasts (the VR weapon wheel).
+        HeldCommand,
     }
     /// Where the output goes in the merge.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1366,6 +1368,9 @@ pub mod named_actions {
         Pad,
         Synth,
         Command,
+        /// A reload for one hand (0 left, 1 right): its bits are the game's reload when one gun is out; with two, the
+        /// merge drops them and the dual-wield reload takes the press (RELOAD_PRESSES).
+        Reload(usize),
     }
     #[derive(Clone, Copy, Debug)]
     pub struct Def {
@@ -1408,12 +1413,19 @@ pub mod named_actions {
         Def { name, localized, kind, stage, bits }
     }
     use Kind::*;
-    use Stage::{Command as Cmd, Pad, Synth};
+    use Stage::{Command as Cmd, Pad, Reload, Synth};
 
-    pub const COUNT: usize = 23;
+    pub const COUNT: usize = 26;
+    pub const WEAPON_WHEEL: usize = 10;
     pub const CYBERWARE: usize = 20;
     pub const AUTODRIVE: usize = 21;
     pub const VR_MENU: usize = 22;
+    pub const VR_SETTINGS: usize = 23;
+
+    /// The named reloads' presses per hand (0 left, 1 right), counted by the merge and read by the dual-wield reload
+    /// (cvr-ffi reload_dual.rs) as a change of the count.
+    pub static RELOAD_PRESSES: [core::sync::atomic::AtomicU32; 2] =
+        [core::sync::atomic::AtomicU32::new(0), core::sync::atomic::AtomicU32::new(0)];
     /// The game actions, in the order SteamVR lists them. Append only: the index is the published bit.
     pub const DEFS: [Def; COUNT] = [
         d("act_use_item", "Use Health Item / Dialogue Up / Zoom In (D-pad Up)", Level, Pad, UP),
@@ -1426,7 +1438,8 @@ pub mod named_actions {
         d("act_interact", "Interact / Reload / Pick Dialogue (X)", Level, Pad, X),
         d("act_exit_vehicle", "Get Out of Vehicle (X, hold)", Hold(EXIT_HOLD_MS), Pad, X),
         d("act_next_weapon", "Next Weapon (Y, tap)", Tap, Pad, Y),
-        d("act_weapon_wheel", "VR Weapon Wheel (Y, hold - point and let go)", Hold(WHEEL_HOLD_MS), Pad, Y),
+        // not Y: the wheel itself, opened whatever Y means right now (a weapon out, a choice on Y)
+        d("act_weapon_wheel", "VR Weapon Wheel - hold, point, let go (works with a weapon out)", HeldCommand, Cmd, 0),
         d("act_holster", "Draw / Holster Weapon (Y, double tap)", DoubleTap, Pad, Y),
         d("act_magazine", "Drop Magazine / Arm Cyberware with Empty Hands (B)", Level, Pad, B),
         d("act_scanner", "Scanner / Quickhacks (LB)", Level, Pad, LB),
@@ -1438,7 +1451,10 @@ pub mod named_actions {
         d("act_dodge", "Dodge / Dash toward the Left Stick (B, tap)", Tap, Synth, B),
         d("act_cyberware", "Cyberware Ability: Sandevistan / Berserk / Overclock", Command, Cmd, 0),
         d("act_autodrive", "Autodrive On / Off (in your own car)", Command, Cmd, 0),
-        d("act_vr_menu", "Open / Close the VR Menu", Command, Cmd, 0),
+        d("act_vr_menu", "Open / Close the VR Menu (as holding both sticks)", Command, Cmd, 0),
+        d("act_vr_settings", "Open / Close the VR Settings Overlay", Command, Cmd, 0),
+        d("act_reload_left", "Reload Left Gun (dual wield) / Reload", Tap, Reload(0), X),
+        d("act_reload_right", "Reload Right Gun (dual wield) / Reload", Tap, Reload(1), X),
     ];
 
     /// One keyboard key: its OpenXR action, its virtual key and its set-1 scan code (raw input reads the scan code).
@@ -1452,7 +1468,7 @@ pub mod named_actions {
     const fn k(name: &'static str, localized: &'static str, vk: u16, scan: u16) -> Key {
         Key { name, localized, vk, scan }
     }
-    pub const KEY_COUNT: usize = 30;
+    pub const KEY_COUNT: usize = 31;
     /// THE KEYBOARD: held while the binding is held, sent only while the game window is in front. Append only.
     pub const KEYS: [Key; KEY_COUNT] = [
         k("key_a", "Keyboard A", 0x41, 0x1E),
@@ -1485,6 +1501,7 @@ pub mod named_actions {
         k("key_ctrl", "Keyboard Ctrl (Left)", 0xA2, 0x1D),
         k("key_space", "Keyboard Spacebar", 0x20, 0x39),
         k("key_tab", "Keyboard Tab", 0x09, 0x0F),
+        k("key_alt", "Keyboard Alt (Left)", 0xA4, 0x38),
     ];
 
     /// What one poll asks of the merge.
@@ -1497,6 +1514,13 @@ pub mod named_actions {
         pub cyberware: bool,
         pub autodrive: bool,
         pub vr_menu: bool,
+        pub vr_settings: bool,
+        /// The VR weapon wheel's binding held.
+        pub wheel: bool,
+        /// The reloads' game button (X taps), kept apart: dropped while two guns are out.
+        pub reload_pad: u16,
+        /// A reload pressed this poll, per hand.
+        pub reload: [bool; 2],
     }
 
     /// The named actions' timing, stepped at every XInput poll with the held bits cvr-xr published.
@@ -1530,6 +1554,7 @@ pub mod named_actions {
                     Hold(min) => down || age.is_some_and(|a| a < min),
                     DoubleTap => age.is_some_and(|a| DOUBLE_TAP.iter().any(|&(s, e)| a >= s && a < e)),
                     Command => edge,
+                    HeldCommand => down,
                 };
                 // a pulse that is over forgets its start (a clock that went back too)
                 let end = match def.kind {
@@ -1547,10 +1572,18 @@ pub mod named_actions {
                 match def.stage {
                     Pad => out.pad |= def.bits,
                     Synth => out.synth |= def.bits,
+                    Reload(side) => {
+                        out.reload_pad |= def.bits;
+                        if edge {
+                            out.reload[side] = true;
+                        }
+                    }
                     Cmd => match i {
+                        WEAPON_WHEEL => out.wheel = true,
                         CYBERWARE => out.cyberware = true,
                         AUTODRIVE => out.autodrive = true,
                         VR_MENU => out.vr_menu = true,
+                        VR_SETTINGS => out.vr_settings = true,
                         _ => {}
                     },
                 }
@@ -1599,6 +1632,9 @@ pub mod named_actions {
             assert_eq!(DEFS[CYBERWARE].name, "act_cyberware");
             assert_eq!(DEFS[AUTODRIVE].name, "act_autodrive");
             assert_eq!(DEFS[VR_MENU].name, "act_vr_menu");
+            assert_eq!(DEFS[VR_SETTINGS].name, "act_vr_settings");
+            assert_eq!(DEFS[WEAPON_WHEEL].name, "act_weapon_wheel");
+            assert!(KEY_COUNT <= 32 && COUNT <= 32);
         }
         #[test]
         fn level_follows_the_binding() {
@@ -1661,6 +1697,18 @@ pub mod named_actions {
             let mut n = NamedActions::new();
             assert_eq!(n.step(bit(CYBERWARE), false, 0), Output::default());
             assert!(!n.step(bit(CYBERWARE), true, 10).cyberware);
+        }
+        #[test]
+        fn wheel_lasts_while_held_and_reloads_are_per_hand() {
+            let mut n = NamedActions::new();
+            assert!(n.step(bit(WEAPON_WHEEL), true, 0).wheel);
+            assert!(n.step(bit(WEAPON_WHEEL), true, 3000).wheel);
+            assert!(!n.step(0, true, 3001).wheel);
+            let o = n.step(bit(24), true, 4000);
+            assert_eq!((o.reload, o.reload_pad, o.pad), ([true, false], X, 0));
+            let o = n.step(bit(24) | bit(25), true, 4010);
+            assert_eq!((o.reload, o.reload_pad), ([false, true], X));
+            assert_eq!(n.step(bit(24) | bit(25), true, 4200).reload_pad, 0);
         }
         #[test]
         fn keys_press_and_release_once() {

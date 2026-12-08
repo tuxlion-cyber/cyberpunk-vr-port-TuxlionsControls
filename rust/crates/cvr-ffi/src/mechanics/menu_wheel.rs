@@ -203,6 +203,8 @@ struct Fit {
 struct Wheel {
     time: f64,
     open: bool,
+    /// Opened by the named "VR Weapon Wheel" binding (VRWeaponWheel 3): the Y rules do not close or block it.
+    forced: bool,
     screen: Surf,
     frame: Option<Frame>,
     beam: Surf,
@@ -1289,8 +1291,15 @@ fn tick(w: &mut Wheel, menu_open: bool) {
         w.allowed_at = w.time;
         w.allowed = allowed_now(&pl, menu_open);
     }
-    let allowed = w.allowed;
-    let hold = sp::native::<i32>("VRWeaponWheel", &[Value::Bool(allowed || w.open)]).unwrap_or(0);
+    let hold = sp::native::<i32>("VRWeaponWheel", &[Value::Bool(w.allowed || w.open)]).unwrap_or(0);
+    // 3: the named binding holds it -- a hold that opens it past the Y rules (a weapon out, a choice on Y), only kept
+    // from a menu or the pause; let go, it applies like a release of Y
+    let forced = hold == 3 && !menu_open && !super::menu_main::paused();
+    if forced && !w.open {
+        w.forced = true;
+    }
+    let hold = if hold == 3 { i32::from(forced) * 2 } else { hold };
+    let allowed = w.allowed || (w.forced && !menu_open && !super::menu_main::paused());
     ensure_ctx(w, false);
     if let Some((at0, key)) = w.consume_at.clone() {
         let on_key = rt::call(&equipment(), "GetItemIDFromHotkey", &[A::H(&pl), A::N(ev("EHotkey", "DPAD_UP"))]).map(|o0| idt::key_of(&Id16::of(&Val::of(&o0)))) == Some(key);
@@ -1354,6 +1363,9 @@ fn tick(w: &mut Wheel, menu_open: bool) {
             apply(w, hv)
         };
         close(w, applied);
+    }
+    if !w.open {
+        w.forced = false;
     }
     if !w.open {
         // the beam's display likewise comes on hidden, once the screen's has

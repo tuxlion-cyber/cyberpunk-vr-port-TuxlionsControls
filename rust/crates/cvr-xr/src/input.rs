@@ -774,7 +774,7 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
             CYBERFINGER_ACTIVE.store(cf_active, Ordering::Relaxed);
             CYBERFINGER_BUTTONS.store(if cvr_vrui_captures_input() { cf_bits & 0x0400 } else { cf_bits }, Ordering::Relaxed);
             // THE NAMED ACTIONS AND THE KEYBOARD: global, read like the CyberFinger ones; with the VR UI up only the
-            // VR menu's own toggle gets through.
+            // menus' own toggles get through.
             let mut held = 0u64;
             for (k, &action) in a.named.iter().enumerate() {
                 if global(action) {
@@ -787,7 +787,7 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
                 }
             }
             if cvr_vrui_captures_input() {
-                held &= 1 << cvr_input::named_actions::VR_MENU;
+                held &= (1 << cvr_input::named_actions::VR_MENU) | (1 << cvr_input::named_actions::VR_SETTINGS);
             }
             NAMED_HELD.store(held, Ordering::Relaxed);
         } else {

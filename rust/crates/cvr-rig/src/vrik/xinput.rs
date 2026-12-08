@@ -722,8 +722,25 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
     let named = m.named.step(cvr_xr_named_actions() as u32, true, tick());
     vr.buttons |= named.pad;
     let named_synth = named.synth;
+    // the menu that holding both sticks opens (the game-UI VR menu), and the settings overlay apart
     if named.vr_menu {
+        cvr_body::vr_overlay::cvr_vrui_request_menu_summon();
+    }
+    if named.vr_settings {
         cvr_cpp_vrui_toggle();
+    }
+    // the VR weapon wheel held open from its own binding, not from Y (vr_menu.rs, VRWeaponWheel)
+    super::vr_menu::force_wheel(named.wheel);
+    // THE RELOADS PER HAND: with two guns out each press goes to that gun's reload (cvr-ffi reload_dual.rs) and the
+    // game's X is left out (it would reload both); with one gun, X is the game's reload.
+    let two_guns = CyberpunkVR_DualWieldInput != 0 && tick() < CyberpunkVR_DualWieldUntil;
+    for (side, pressed) in named.reload.iter().enumerate() {
+        if *pressed {
+            cvr_input::named_actions::RELOAD_PRESSES[side].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    if !two_guns {
+        vr.buttons |= named.reload_pad;
     }
     if named.cyberware {
         super::cyberware_chord::named_fire();

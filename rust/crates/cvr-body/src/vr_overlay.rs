@@ -635,6 +635,11 @@ pub extern "C" fn cvr_vrui_captures_input() -> bool {
 pub extern "C" fn cvr_vrui_toggle() {
     with(|s| s.toggle());
 }
+/// The named "VR Menu" action (SteamVR binding): what an L3 + R3 hold asks, from one button.
+#[no_mangle]
+pub extern "C" fn cvr_vrui_request_menu_summon() {
+    with(|s| s.menu_summon = true);
+}
 /// L3 + R3 held half a second: the VR menu is asked to open or close, once per hold. Read and cleared.
 #[no_mangle]
 pub extern "C" fn cvr_vrui_consume_menu_summon() -> bool {

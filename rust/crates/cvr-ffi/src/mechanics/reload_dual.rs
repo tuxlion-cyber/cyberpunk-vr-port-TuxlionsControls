@@ -29,7 +29,13 @@ struct DHand {
     btn_was: bool,
     pz: Option<f64>,
     vz: f64,
+    /// The named "Reload Left / Right Gun" presses last seen (cvr_input::named_actions::RELOAD_PRESSES).
+    named_seen: Option<u32>,
+    /// The magazine was dropped by a named reload: it goes back by itself after AUTO_BACK_S, no swing needed.
+    auto_back: bool,
 }
+/// A named reload's magazine back in after this long (the drop's sound and fall seen first).
+const AUTO_BACK_S: f64 = 0.45;
 struct Fall {
     id: u64,
     mc: &'static J,
@@ -437,8 +443,13 @@ fn hand_frame(s: &mut State, d: &mut Dual, side: usize, pl: &Handle, dual: bool,
         h.btn_was = btn;
         e
     };
+    // a named reload's press for this hand (a SteamVR binding): the whole reload from one button
+    let presses = cvr_input::named_actions::RELOAD_PRESSES[side].load(std::sync::atomic::Ordering::Relaxed);
+    let named = h.named_seen.is_some_and(|n| n != presses);
+    h.named_seen = Some(presses);
     let vz = hand_vz(h, side, dt);
     if gun.is_null() {
+        d.hands[side].auto_back = false;
         return;
     }
     let reloading = hand_reloading(pl, side);
@@ -449,12 +460,16 @@ fn hand_frame(s: &mut State, d: &mut Dual, side: usize, pl: &Handle, dual: bool,
         if reloading || (t > 0.3 && mag_ammo(&gun).unwrap_or(0) > keep) {
             show_mag(&mut d.hands[side]);
             (d.hands[side].out, d.hands[side].chambered, d.hands[side].t) = (false, false, 0.0);
+            d.hands[side].auto_back = false;
             log!("[DualWield] {} magazine back with the game's reload (from Rust)\n", side_name(side));
-        } else if t > SWING_ARM && vz < -SWING_SPEED {
+        } else if named || (d.hands[side].auto_back && t > AUTO_BACK_S) || (t > SWING_ARM && vz < -SWING_SPEED) {
+            // no reserve: the magazine stays out (as after a swing with none)
             return_mag(s, d, side, &gun);
+            d.hands[side].auto_back = false;
         }
-    } else if edge && !reloading {
+    } else if (edge || named) && !reloading {
         drop_mag(s, d, side, &gun);
+        d.hands[side].auto_back = named;
     }
 }
 fn publish_left_muzzle(gun: &Handle) {

@@ -134,11 +134,11 @@ above is unchanged: these entries start **unbound** and do nothing until you bin
 | Group | Entries |
 |---|---|
 | D-pad | Use Health Item · Next Objective / Dialogue Down (tap) · Open Phone (hold) · Notifications / Car Radio · Call Vehicle (tap) · Open Garage (hold) |
-| Face buttons | Jump · Interact / Reload · Get Out of Vehicle (hold) · Next Weapon (tap) · VR Weapon Wheel (hold) · Draw / Holster (double tap) · Drop Magazine / Arm Cyberware |
+| Face buttons | Jump · Interact / Reload · Get Out of Vehicle (hold) · Next Weapon (tap) · Draw / Holster (double tap) · Drop Magazine / Arm Cyberware · **Reload Left Gun** / **Reload Right Gun** (dual wield: the whole reload of that gun from one press; one gun: the game's reload) |
 | Shoulders, menus | Scanner (LB) · Combat Gadget (RB) · Game Menu (View) · Pause Menu (Start) |
 | Movement | Sprint · Crouch / Stand Up · Dodge / Dash |
-| Abilities | **Cyberware Ability** (Sandevistan, Berserk, overclock — the same as the grip + L3 chord) · Autodrive On / Off · Open / Close the VR Menu |
-| Keyboard | A–Z, Left Shift, Left Ctrl, Spacebar, Tab — held while the button is held, only while the game window is in front |
+| Abilities, menus | **Cyberware Ability** (Sandevistan, Berserk, overclock — the same as the grip + L3 chord) · Autodrive On / Off · **VR Weapon Wheel** (hold, point, let go — opens with a weapon out too) · Open / Close the VR Menu (the one holding both sticks opens) · Open / Close the VR Settings Overlay |
+| Keyboard | A–Z, Left Shift, Left Ctrl, Left Alt, Spacebar, Tab — held while the button is held, only while the game window is in front |
 
 A *tap* entry always sends a short press however long you hold the button; a *hold* entry always sends a long one,
 however short your press — so "Open Phone" and "Next Objective" can sit on two different buttons even though the game
